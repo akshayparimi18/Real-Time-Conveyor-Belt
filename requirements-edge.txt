@@ -1,0 +1,6 @@
+# Lightweight edge-runtime dependencies ONLY (zero torch / ultralytics)
+numpy>=1.26.0
+opencv-python>=4.9.0
+onnxruntime>=1.19.0
+scipy>=1.11.0
+PyYAML>=6.0.1

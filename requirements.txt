@@ -1,0 +1,6 @@
+# Edge runtime dependencies (used by run.py, calibrate.py, and src/*)
+-r requirements-edge.txt
+
+# Model export dependency (isolated strictly to export_model.py; never imported at runtime)
+ultralytics>=8.4.0
+onnx>=1.16.0

@@ -1,0 +1,98 @@
+project:
+  name: "Guardex AI - Real-Time Conveyor Belt Monitor"
+
+model:
+  onnx_path: "models/yolo26n.onnx"
+  imgsz: 416
+  conf_threshold: 0.22
+  iou_threshold: 0.45            # Used only when loading raw-head fallback models (YOLO11n/YOLOv8n)
+  intra_op_num_threads: 4        # Tuned for multi-core Windows CPU without SMT contention
+  inter_op_num_threads: 1
+  detect_every_n: 1              # 1 = run detector every frame; >1 uses Kalman coasting in between
+
+filtering:
+  # Open-class mode: accept any valid-sized object inside Belt ROI except excluded/occluder classes.
+  # COCO 0 = person (masked out of belt speed AND excluded from counting so hands jamming items are safe).
+  occluder_classes: [0]
+  excluded_classes: [57, 59, 60, 72]  # couch, bed, dining table, tv
+  allowed_classes: []                 # Empty = open-class; add COCO IDs to whitelist specific classes
+  min_area_cm2: 6.0
+  max_area_cm2: 900.0
+  min_dim_cm: 1.8
+  max_dim_cm: 45.0
+  require_contact_in_roi: true
+
+contour_fallback:
+  enabled: true
+  min_confidence: 0.55
+  delta_e_threshold: 18.0        # CIE Lab color distance from dominant mat color
+  min_area_cm2: 7.0
+  max_area_cm2: 450.0
+  min_width_cm: 2.2              # Rejects thin masking tape strips
+  min_height_cm: 2.2
+  max_aspect_ratio: 2.8          # Rejects elongated straight tape lines
+  min_solidity: 0.48
+  yolo_overlap_iou: 0.15         # Ignore contours overlapping active YOLO or occluder boxes
+
+calibration:
+  path: "calibration.json"
+  preview_path: "calibration_preview.png"
+  warp_px_per_cm: 6.0            # Bird's-eye warped strip resolution (px/cm)
+  default_tile_width_cm: 30.0
+  default_tile_height_cm: 30.0
+  default_hysteresis_cm: 2.0
+
+tracker:
+  iou_weight: 0.55
+  dist_weight: 0.45
+  max_match_dist_cm: 10.0
+  min_iou_for_match: 0.05
+  min_hits: 3
+  max_age_moving: 15
+  max_age_stopped: 90            # Extended track retention during belt stops & light toggles
+  vel_damping_stopped: 0.0       # Freeze Kalman position/velocity coasting when belt is stopped
+
+counter:
+  direction: "positive_x"        # "positive_x" (+X_cm), "negative_x" (-X_cm), or "both"
+  min_travel_cm: 3.0             # Minimum observed travel along belt before eligible to count
+  require_upstream_visit: true   # Must visit upstream pre-zone before crossing downstream exit
+
+object_speed:
+  window_frames: 8               # Rolling OLS linear slope window
+  stop_threshold_cms: 0.8        # Schmitt trigger low -> snap cleanly to 0.0 cm/s
+  wake_threshold_cms: 1.2        # Schmitt trigger high -> exit 0.0 cm/s
+  ema_alpha: 0.45
+  max_plausible_cms: 120.0
+
+belt_speed:
+  backend: "ncc"                 # "ncc" (Texture-Gated Multi-Lane 1D Gradient NCC) or "sparse_lk"
+  mask_padding_px: 14            # Dilation radius for object+person mask in warped space
+  num_lanes: 5                   # Horizontal lanes across belt width
+  max_displacement_cms: 60.0     # Bounds NCC search lag [-L, +L] -> prevents periodic tape aliasing
+  min_grad_energy: 25.0          # Minimum 1D Sobel RMS energy to pass untextured maroon lanes
+  min_ncc_confidence: 0.42       # Minimum NCC peak score to accept frame (rejects light flicker)
+  illumination_blur_ksize: 51    # Retinex illumination normalization Gaussian kernel (odd integer)
+  # Sparse LK fallback backend parameters:
+  lk_max_corners: 120
+  lk_quality_level: 0.015
+  lk_min_distance: 10
+  lk_win_size: 21
+  lk_max_dy_px: 2.5
+  lk_min_inliers: 6
+  # Temporal filtering & stop state:
+  window_frames: 5
+  ema_alpha: 0.35
+  stop_threshold_cms: 0.8
+  wake_threshold_cms: 1.2
+  hold_on_low_conf_frames: 4     # Hold previous speed briefly during 1-2 frame light-flicker transients
+
+runtime:
+  source: "0"                    # Webcam index ("0") or video file path
+  is_live: "auto"                # "auto" (file->fixed 1/fps, cam/stream->perf_counter), or true/false
+  fallback_fps: 30.0
+  display: true
+  window_name: "Guardex AI - Conveyor Belt Monitor"
+  save_video: ""
+  save_csv: ""
+  save_events_csv: ""
+  trail_length: 20

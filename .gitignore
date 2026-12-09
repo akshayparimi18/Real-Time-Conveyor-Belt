@@ -1,0 +1,30 @@
+# Python / Environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+
+# Exported & downloaded model weights (large binaries)
+models/*.pt
+models/*.onnx
+*.pt
+*.onnx
+*.engine
+
+# Demo videos & generated outputs
+outputs/
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.csv
+!assets/.gitkeep
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
