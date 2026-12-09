@@ -23,7 +23,7 @@ filtering:
   require_contact_in_roi: true
 
 contour_fallback:
-  enabled: true
+  enabled: false
   min_confidence: 0.55
   delta_e_threshold: 18.0        # CIE Lab color distance from dominant mat color
   min_area_cm2: 7.0

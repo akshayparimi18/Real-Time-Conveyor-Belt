@@ -218,13 +218,23 @@ def test_belt_backends_and_pipeline() -> None:
     assert preview_path.exists(), "calibration_preview.png was not created"
     print("[Test 2/4] calibrate.py generated calibration JSON + preview PNG PASSED.")
 
-    # Test 3: Run full run.py pipeline with NCC backend (and YOLO26n ONNX + contour fallback)
+    # Test 3: Run full run.py pipeline with NCC backend (enabling contour_fallback in a test config for synthetic blocks)
+    import yaml
+    test_cfg = yaml.safe_load((PROJECT_ROOT / "config.yaml").read_text(encoding="utf-8"))
+    assert test_cfg["contour_fallback"]["enabled"] is False, "Default config.yaml should have contour_fallback disabled"
+    assert test_cfg["model"]["imgsz"] == 416, "Default config.yaml should keep imgsz=416 (<35ms CPU budget)"
+    test_cfg["contour_fallback"]["enabled"] = True
+    test_cfg_path = scratch_dir / "config_test.yaml"
+    test_cfg_path.write_text(yaml.safe_dump(test_cfg, sort_keys=False), encoding="utf-8")
+
     csv_ncc = scratch_dir / "telemetry_ncc.csv"
     ev_ncc = scratch_dir / "events_ncc.csv"
     out_mp4 = scratch_dir / "annotated_ncc.mp4"
     cmd_run = [
         sys.executable,
         str(PROJECT_ROOT / "run.py"),
+        "--config",
+        str(test_cfg_path),
         "--source",
         str(video_path),
         "--calib",
