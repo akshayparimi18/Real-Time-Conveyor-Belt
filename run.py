@@ -56,6 +56,21 @@ def _resolve_source_and_mode(
     return source, str(is_live_cfg).lower().strip() == "true"
 
 
+def _create_video_writer(out_path: Path, fps: float, size: tuple[int, int]) -> cv2.VideoWriter:
+    """Create a browser/IDE-compatible H.264 MP4 writer with mp4v fallback."""
+    candidates = [
+        (cv2.CAP_MSMF, cv2.VideoWriter_fourcc(*"avc1")),
+        (cv2.CAP_ANY, cv2.VideoWriter_fourcc(*"avc1")),
+        (cv2.CAP_ANY, cv2.VideoWriter_fourcc(*"mp4v")),
+    ]
+    for api_pref, fourcc in candidates:
+        writer = cv2.VideoWriter(str(out_path), api_pref, fourcc, fps, size)
+        if writer.isOpened():
+            return writer
+        writer.release()
+    raise RuntimeError(f"Failed to initialize VideoWriter for {out_path}")
+
+
 def main() -> None:
     args = parse_args()
     cfg = load_config(args.config)
@@ -112,8 +127,7 @@ def main() -> None:
         out_p.parent.mkdir(parents=True, exist_ok=True)
         w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or calib.image_width
         h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or calib.image_height
-        fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-        writer = cv2.VideoWriter(str(out_p), fourcc, video_fps, (w, h))
+        writer = _create_video_writer(out_p, video_fps, (w, h))
 
     print(
         f"[Run] Source={cfg.runtime.source} | Mode={'LIVE' if is_live else f'FILE ({video_fps:.2f} FPS)'} | "
