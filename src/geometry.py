@@ -76,25 +76,40 @@ class CalibrationGeometry:
         self.belt_roi_warp = self._project(self.belt_roi_px, self.M_px_to_warp).astype(
             np.float32
         )
+        # Ensure M_warp_to_px has positive homogeneous w at the Belt ROI center (inv may flip overall sign)
+        roi_center_w = np.array(
+            [float(np.mean(self.belt_roi_warp[:, 0])), float(np.mean(self.belt_roi_warp[:, 1])), 1.0],
+            dtype=np.float64,
+        )
+        if float((roi_center_w @ self.M_warp_to_px.T)[2]) < 0.0:
+            self.M_warp_to_px = -self.M_warp_to_px
         self.static_belt_mask = np.zeros((self.warp_h, self.warp_w), dtype=np.uint8)
         cv2.fillPoly(
             self.static_belt_mask,
             [np.round(self.belt_roi_warp).astype(np.int32)],
             255,
         )
-        # Clip static mask to the camera sensor rectangle so out-of-frame black warp borders are never treated as mat
-        cam_rect_px = np.array(
-            [
-                [1.0, 1.0],
-                [calib.image_width - 2.0, 1.0],
-                [calib.image_width - 2.0, calib.image_height - 2.0],
-                [1.0, calib.image_height - 2.0],
-            ],
-            dtype=np.float64,
+        # Clip static mask via exact warp->image check (avoids horizon wrap-around when image top is above floor horizon)
+        gx, gy = np.meshgrid(
+            np.arange(self.warp_w, dtype=np.float64),
+            np.arange(self.warp_h, dtype=np.float64),
         )
-        cam_rect_warp = self._project(cam_rect_px, self.M_px_to_warp)
-        cam_mask = np.zeros((self.warp_h, self.warp_w), dtype=np.uint8)
-        cv2.fillPoly(cam_mask, [np.round(cam_rect_warp).astype(np.int32)], 255)
+        pts_w = np.column_stack(
+            [gx.ravel(), gy.ravel(), np.ones(self.warp_w * self.warp_h, dtype=np.float64)]
+        )
+        hom = pts_w @ self.M_warp_to_px.T
+        w_ok = hom[:, 2] > 1e-3
+        w_safe = np.where(w_ok, hom[:, 2], 1.0)
+        px_x = hom[:, 0] / w_safe
+        px_y = hom[:, 1] / w_safe
+        in_cam = (
+            w_ok
+            & (px_x >= 1.0)
+            & (px_x <= calib.image_width - 2.0)
+            & (px_y >= 1.0)
+            & (px_y <= calib.image_height - 2.0)
+        )
+        cam_mask = in_cam.reshape(self.warp_h, self.warp_w).astype(np.uint8) * 255
         self.static_belt_mask = cv2.bitwise_and(self.static_belt_mask, cam_mask)
 
         # Clamped bounding box of Belt ROI in image coordinates (for safe occlusion masking)
