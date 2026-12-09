@@ -39,10 +39,6 @@ class CalibrationGeometry:
 
     def __init__(self, calib: CalibrationData, warp_px_per_cm: float | None = None) -> None:
         self.calib = calib
-        self.warp_px_per_cm = float(
-            warp_px_per_cm if warp_px_per_cm is not None else calib.warp_px_per_cm
-        )
-
         self.H_px_to_cm = np.asarray(calib.homography_px_to_cm, dtype=np.float64)
         self.H_cm_to_px = np.linalg.inv(self.H_px_to_cm)
 
@@ -54,8 +50,16 @@ class CalibrationGeometry:
         self.y_min_cm = float(np.min(self.belt_roi_cm[:, 1]))
         self.y_max_cm = float(np.max(self.belt_roi_cm[:, 1]))
 
-        self.warp_w = max(64, int(round((self.x_max_cm - self.x_min_cm) * self.warp_px_per_cm)))
-        self.warp_h = max(32, int(round((self.y_max_cm - self.y_min_cm) * self.warp_px_per_cm)))
+        span_x = max(1e-3, self.x_max_cm - self.x_min_cm)
+        span_y = max(1e-3, self.y_max_cm - self.y_min_cm)
+        # Cap warped strip size so long/steep ROIs never stall CPU NCC or contour fallback
+        req_px_per_cm = float(
+            warp_px_per_cm if warp_px_per_cm is not None else calib.warp_px_per_cm
+        )
+        self.warp_px_per_cm = min(req_px_per_cm, 480.0 / span_x, 220.0 / span_y)
+
+        self.warp_w = max(64, int(round(span_x * self.warp_px_per_cm)))
+        self.warp_h = max(32, int(round(span_y * self.warp_px_per_cm)))
 
         # Affine map from real-world cm to rectified bird's-eye strip pixels
         t_cm_to_warp = np.array(
