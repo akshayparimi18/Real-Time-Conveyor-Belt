@@ -179,15 +179,25 @@ class EdgeDetector:
         # Schema A: YOLO26n native NMS-free end-to-end head -> (N, 6): [x1, y1, x2, y2, conf, cls]
         if out.shape[1] == 6:
             valid = out[out[:, 4] >= conf_th]
-            for row in valid:
+            if len(valid) == 0:
+                return results
+            # Sort by confidence desc and suppress rare near-identical duplicate anchor boxes (IoU > 0.65)
+            # without touching adjacent/touching objects (typically IoU <= 0.25).
+            order = np.argsort(-valid[:, 4])
+            kept: list[tuple[tuple[float, float, float, float], float, int]] = []
+            for row in valid[order]:
                 x1, y1, x2, y2, score, cls_f = row
                 bx1 = float(np.clip((x1 - dw) / scale, 0.0, orig_w - 1.0))
                 by1 = float(np.clip((y1 - dh) / scale, 0.0, orig_h - 1.0))
                 bx2 = float(np.clip((x2 - dw) / scale, 0.0, orig_w - 1.0))
                 by2 = float(np.clip((y2 - dh) / scale, 0.0, orig_h - 1.0))
-                if bx2 > bx1 + 1.0 and by2 > by1 + 1.0:
-                    results.append(((bx1, by1, bx2, by2), float(score), int(round(cls_f))))
-            return results
+                if bx2 <= bx1 + 1.0 or by2 <= by1 + 1.0:
+                    continue
+                cand = (bx1, by1, bx2, by2)
+                if any(compute_iou(cand, prev_box) > 0.65 for prev_box, _, _ in kept):
+                    continue
+                kept.append((cand, float(score), int(round(cls_f))))
+            return kept
 
         # Schema B: Raw YOLO11n / YOLOv8n head -> (4+C, N) or (N, 4+C)
         preds = out.T if out.shape[0] < out.shape[1] else out
