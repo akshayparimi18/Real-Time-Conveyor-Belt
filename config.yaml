@@ -69,7 +69,7 @@ belt_speed:
   mask_padding_px: 14            # Dilation radius for object+person mask in warped space
   num_lanes: 5                   # Horizontal lanes across belt width
   max_displacement_cms: 60.0     # Bounds NCC search lag [-L, +L] -> prevents periodic tape aliasing
-  min_grad_energy: 25.0          # Minimum 1D Sobel RMS energy to pass untextured maroon lanes
+  min_grad_energy: 14.0          # Minimum 1D Sobel RMS energy to pass untextured maroon lanes (tuned for real mat/tape contrast)
   min_ncc_confidence: 0.42       # Minimum NCC peak score to accept frame (rejects light flicker)
   illumination_blur_ksize: 51    # Retinex illumination normalization Gaussian kernel (odd integer)
   # Sparse LK fallback backend parameters:

@@ -16,12 +16,16 @@ models/*.onnx
 
 # Demo videos & generated outputs
 outputs/
+submission/
+calibration.json
+calibration_preview.png
 *.mp4
 *.avi
 *.mov
 *.mkv
 *.csv
-!assets/.gitkeep
+!assets/
+!assets/**
 
 # IDE / OS
 .vscode/

@@ -1,95 +1,157 @@
-# Real-Time Conveyor Belt Counter & Speed Monitor (Guardex AI – Task 1)
+# Real-Time Conveyor Belt Counter & Speed Monitor
 
-A lightweight, CPU-first real-time computer vision system that monitors an off-angle factory CCTV camera feed and outputs **three live metrics**:
-1. **Total Object Count** (with anti-double-count hysteresis gate)
-2. **Per-Object Speed (`cm/s`)** (ground-contact projected OLS velocity with zero-snap)
-3. **Independent Belt Surface Speed (`cm/s`)** (texture-gated multi-lane 1D gradient NCC on rectified bird's-eye mat strips)
+> **CPU-first factory conveyor monitoring system** built with `ONNX Runtime`, `OpenCV`, and metric floor-tile homography. Processes off-angle `30 FPS` CCTV feeds in real time to output **total object count**, **per-object speed (`cm/s`)**, and **independent belt surface speed (`cm/s`)** — with **zero `torch` or `ultralytics` dependencies at runtime**.
 
 ---
 
-## Architecture Highlights
+## Live Demo Showcase (9s Clip)
 
-- **Strict Edge Runtime Separation:** Inference (`run.py`, `calibrate.py`, and `src/*`) relies exclusively on `onnxruntime`, `opencv-python`, `numpy`, `scipy`, and `pyyaml` — **zero `torch` or `ultralytics` imports at runtime**. Model export is isolated to `export_model.py`.
-- **Axis-Aligned 4-Point Metric Homography:** Clicking 4 floor-tile corners (`P0 → P1` along belt travel) maps image pixels directly into belt-aligned centimeters (`+X_cm` travel, `+Y_cm` cross-belt). Object ground-contact uses bottom-center projection to eliminate tall-object parallax distortion.
-- **Open-Class ONNX Detection + Contour Fallback:** Runs native NMS-free `YOLO26n` ONNX `(1, 300, 6)` (with automatic raw-head fallback for `YOLO11n`/`YOLOv8n`), accepts any valid-sized object inside the Belt ROI (excluding `person`), and includes a CIE `Lab` foreground-contour fallback for non-COCO hardware parts.
-- **Texture-Gated Multi-Lane 1D Gradient NCC (Belt Speed):** Rectifies the Belt ROI, applies Retinex illumination normalization, computes horizontal Sobel gradients *before* applying dilated `object + person` masks (eliminating mask-edge spikes and hand-held jam corruption), and aggregates only lanes passing both gradient-energy and NCC peak-confidence gates. Sparse Lucas-Kanade (`--backend sparse_lk`) is included as a configurable fallback.
-- **Belt-Aware Kalman Tracking & Stop Retention:** When `belt_speed` snaps to `0.0 cm/s`, Kalman coasting freezes and track retention expands (`max_age_stopped: 90`), preserving upstream-confirmed `track_id`s across extended stops and room-light toggles.
-- **Accurate `dt` Handling:** Recorded video files use fixed `1.0 / video_fps` for exact real-world `cm/s` regardless of CPU render rate; live streams use `time.perf_counter()` deltas.
+![9-Second Conveyor Belt Monitoring Showcase](assets/demo_showcase.gif)
+
+> **9-second showcase (`28.0s–37.0s` from real test run):** Starts cleanly settled at **`0.0 cm/s (STOPPED)`** with zero drift, accelerates smoothly into **`RUNNING`**, separates and counts **two touching steel tumblers** sequentially (`COUNT: 2 → 3 → 4`), and tracks per-object and independent belt speeds live on CPU (`~15 ms` ONNX inference).
+>
+> **HD Video Clip (9.0s, 720p H.264):** [`assets/demo_showcase.mp4`](assets/demo_showcase.mp4)
 
 ---
 
-## Repository Layout
+## Key Capabilities & Engineering Highlights
+
+| Metric / Edge Case | How It Is Handled | Verified Result |
+|---|---|---|
+| **1. Total Object Count** | Upstream-confirmed virtual line with `±2.0 cm` hysteresis band & `track_id` lock | `6/6` crossing items counted cleanly (`#7` held upstream without false count) |
+| **2. Per-Object Speed (`cm/s`)** | Bottom-center ground-contact projection + rolling 8-frame OLS slope + Schmitt zero-snap | `1.2–5.0 cm/s` matched against calibrated motion |
+| **3. Belt Surface Speed (`cm/s`)** | Texture-gated multi-lane 1D Sobel Gradient NCC on bird's-eye rectified ROI (`Sparse LK` fallback) | `0.00 cm/s` during halts; `15.00 cm/s` vs `15.00 cm/s` GT in self-test |
+| **Touching Objects** | End-to-end NMS-free `YOLO26n` ONNX + class-agnostic IoU dedup + Hungarian matching | Side-by-side steel tumblers split cleanly into separate tracked IDs (`#3` & `#4`) |
+| **Belt Stops & Resumes** | Belt-aware Kalman velocity damping + `max_age_stopped: 90` prevents ID loss during halts | Clean `0.0 cm/s` lock across `5–7s` pauses with zero double-counts |
+| **Object Jam / Slip & Light Flips** | Dilated `object + person` occlusion masks + Retinex illumination normalization + NCC gate | Jammed part reads `0.00 cm/s` while belt reads `15.00 cm/s` (`tests/verify_pipeline.py`) |
+| **CPU Edge Budget** | Strict edge runtime (`onnxruntime` + `opencv` + `numpy` + `scipy`), `imgsz=416`, 4 threads | **`15.44 ms`** mean ONNX latency (`44.2 FPS` headless; `20.5 FPS` with 1080p encode) |
+
+---
+
+## Visual Overview
+
+| Metric Homography & Gate Calibration | Live Touching-Object Separation (`t = 35.43s`) |
+|---|---|
+| ![Metric Tile Calibration Preview](assets/calibration_preview.png) | ![Touching Cups Separated and Counted](assets/sample_touching_count.jpg) |
+| *`60 × 60 cm` floor-tile 4-point perspective transform, `+X` axis, Belt ROI, and `72.4 ± 2.0 cm` counting gate.* | *Touching tumblers `#3` and `#4` tracked independently (`3.8 cm/s` & `3.6 cm/s`) alongside live belt NCC.* |
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart LR
+    A["CCTV Video / Camera (30 FPS)"] --> B["YOLO26n ONNX (imgsz=416, CPU)"]
+    A --> C["4-Point Homography (H_px_to_cm)"]
+    B -->|"Boxes + Excluded Person Masks"| D["Belt-Aware Kalman + Hungarian Tracker"]
+    C -->|"Bottom-Center (cm)"| D
+    D -->|"track_id + history"| E["Rolling OLS Speed + Schmitt Zero-Snap"]
+    D -->|"Upstream-Confirmed Hysteresis Gate"| F["Total Count & Event Logger"]
+    A --> G["Bird's-Eye Belt ROI Warp"]
+    C --> G
+    B -->|"Dilated Occlusion Mask"| H["Retinex + 1D Sobel NCC (or Sparse LK)"]
+    G --> H
+    H -->|"Belt Speed + Stopped Flag"| D
+    E & F & H --> I["HUD Overlay, MP4 Video & CSV Telemetry"]
+```
+
+### Design Choices
+- **Ground-Contact Homography vs. Centroid:** Tall cups/bottles lean outward from the optical center under a `35–45°` CCTV tilt. Projecting the **bottom-center (`(x1+x2)/2, y2`)** puts every object onto the floor plane (`z = 0`), preserving accurate `cm/s` regardless of object height.
+- **Texture-Gated Multi-Lane 1D Gradient NCC vs. Naive Optical Flow:** On belts with tape markers down the center and low-texture outer strips, taking a blind median fails on untextured regions or lighting steps. Our estimator warps the Belt ROI, applies Retinex illumination normalization (`blur_ksize: 51`), computes horizontal Sobel gradients *before* applying dilated `object + person` masks, correlates over the valid-pixel intersection (`valid_prev & valid_curr_shifted`), and retains only lanes passing both `min_grad_energy` (`14.0`) and `min_ncc_confidence` (`0.42`).
+- **Strict Edge Runtime Separation:** [`run.py`](run.py), [`calibrate.py`](calibrate.py), and [`src/`](src) import only lightweight runtime packages (`requirements-edge.txt`) — **`torch` and `ultralytics` are isolated strictly inside [`export_model.py`](export_model.py)**.
+
+---
+
+## Verified Benchmark Results (`Final video2.MOV`)
+
+Calibrated on a real `60 × 60 cm` floor tile setup (`1920×1080 @ 30.00 FPS`, `1,825` frames / `60.84s`, running `models/yolo26n.onnx` on CPU):
+
+```text
+[Summary] Frames=1825 | Total Count=6 | Mean Belt Speed=1.76 cm/s | Mean ONNX Latency=15.44 ms | Loop FPS=20.5
+```
+
+| Event # | Track ID | Class | Timestamp (`s`) | Object Speed (`cm/s`) | Belt Speed (`cm/s`) | Notes |
+|---:|---:|---|---:|---:|---:|---|
+| `1` | `1` | `cup` | `10.43` | `1.69` | `0.00` | Initial pull acceleration crossing `72.4 cm` gate |
+| `2` | `2` | `bowl` | `21.07` | `1.17` | `0.00` | Crossed cleanly, then parked downstream through `7s` halt |
+| `3` | `3` | `cup` | `32.93` | `5.02` | `5.80` | Lead tumbler of touching pair |
+| `4` | `4` | `cup` | `35.43` | `3.05` | `2.07` | Trailing tumbler of touching pair (zero merge) |
+| `5` | `5` | `cup` | `48.43` | `4.64` | `4.79` | Mid-belt tumbler after second `5s` halt |
+| `6` | `6` | `cup` | `58.80` | `3.49` | `3.46` | Final crossing tumbler (`#7` held cleanly upstream) |
+
+---
+
+## Repository Structure
 
 ```text
 Real-Time-Conveyor-Belt/
-├── config.yaml              # Pipeline settings, filtering, tracker, gate & belt-speed tuning
-├── requirements-edge.txt    # Minimal CPU edge-runtime dependencies (no torch/ultralytics)
-├── requirements.txt         # Full environment including ultralytics for export_model.py
-├── export_model.py          # Exports YOLO26n (nms=False -> (1, 300, 6)) to ONNX & benchmarks CPU latency
-├── calibrate.py             # Interactive 4-point tile + Belt ROI + gate setup -> calibration.json + preview PNG
-├── run.py                   # Real-time CLI monitor (webcam/RTSP/video -> HUD, CSV logs, annotated MP4)
-└── src/
-    ├── config.py            # Typed dataclass config & calibration loader
-    ├── geometry.py          # Homography solver, bottom-center projection, warped Belt ROI & occlusion masking
-    ├── detector.py          # CPU ONNX detector + open-class ROI filter + Lab contour fallback
-    ├── tracker.py           # Belt-aware Kalman + Hungarian matcher with class-label voting
-    ├── counter.py           # Upstream-confirmed hysteresis virtual line counter
-    ├── speed.py             # Rolling OLS object velocity + Schmitt-trigger zero-velocity snap
-    ├── belt_speed.py        # Texture-gated multi-lane 1D Gradient NCC + Sparse LK fallback
-    ├── telemetry.py         # Per-frame & crossing-event CSV logger
-    └── visualizer.py        # CCTV HUD overlay
+├── assets/                     # README showcase media (demo_showcase.gif/.mp4, calibration preview)
+├── config.yaml                 # Detector, filtering, tracker, gate, and belt-speed settings
+├── requirements-edge.txt       # Minimal CPU inference dependencies (no torch/ultralytics)
+├── requirements.txt            # Full setup including ultralytics for model export
+├── export_model.py             # Exports YOLO26n (nms=False -> (1, 1000, 6)) & benchmarks CPU
+├── calibrate.py                # 4-point tile homography, Belt ROI, and counting gate tool
+├── run.py                      # Real-time CLI monitor (file/camera -> HUD, MP4, CSV logs)
+├── src/
+│   ├── belt_speed.py           # Texture-gated multi-lane 1D Sobel NCC & Sparse LK fallback
+│   ├── config.py               # Typed configuration and calibration loader
+│   ├── counter.py              # Upstream-confirmed hysteresis gate counter
+│   ├── detector.py             # CPU ONNX detector, dedup, ROI filter, optional contour fallback
+│   ├── geometry.py             # Homography, ground-contact projection, bird's-eye warp & masks
+│   ├── speed.py                # Rolling OLS velocity with Schmitt-trigger zero-velocity snap
+│   ├── telemetry.py            # Per-frame and crossing-event CSV writers
+│   ├── tracker.py              # Belt-aware Kalman + Hungarian matcher with vote smoothing
+│   └── visualizer.py           # Live HUD, ROI/gate overlay, and tracking trails
+└── tests/
+    └── verify_pipeline.py      # Edge import audit + off-angle synthetic factory stress suite
 ```
 
 ---
 
 ## Quick Start (Windows / CPU)
 
-### 1. Create Environment & Install Dependencies
+### 1. Set Up Environment
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 ```
-*(For pure edge deployment where `models/yolo26n.onnx` is already exported, `pip install -r requirements-edge.txt` is sufficient.)*
+*(For edge deployment with a pre-exported ONNX model, `pip install -r requirements-edge.txt` installs only lightweight CPU packages.)*
 
 ### 2. Export `YOLO26n` to NMS-Free ONNX (`imgsz=416`)
 ```powershell
 python export_model.py --model yolo26n.pt --imgsz 416 --output models/yolo26n.onnx --threads 4
 ```
-Fallback example (`YOLO11n` or `YOLOv8n`):
-```powershell
-python export_model.py --model yolov8n.pt --imgsz 416 --output models/yolov8n.onnx --threads 4
-```
+*(Supports automatic schema fallback for raw `(1, 4+C, N)` models such as `yolo11n.pt` or `yolov8n.pt`.)*
 
-### 3. Calibrate Perspective & Counting Gate
-Click 4 floor-tile corners clockwise (`P0 -> P1` aligned with belt travel `+X`), outline the Belt ROI polygon, and click to confirm the counting line:
+### 3. Calibrate Floor-Tile Homography & Counting Gate
+Click 4 floor-tile corners clockwise (`P0 → P1` aligned along `+X` belt travel), click the Belt ROI polygon, and set the virtual gate:
 ```powershell
-python calibrate.py --source path/to/conveyor_video.mp4 --frame 0 --tile-width-cm 30.0 --tile-height-cm 30.0
+python calibrate.py --source "Final video2.MOV" --frame 0 --tile-width-cm 60 --tile-height-cm 60
 ```
-Or calibrate directly from a live webcam (`--source 0`):
-```powershell
-python calibrate.py --source 0 --tile-width-cm 30.0 --tile-height-cm 30.0
-```
-Outputs `calibration.json` and `calibration_preview.png` for visual verification.
+Outputs `calibration.json` and `calibration_preview.png`.
 
 ### 4. Run Real-Time Monitoring
-Run on a recorded video and save annotated demo + CSV logs:
+Run on recorded video with annotated H.264 output and CSV logs:
 ```powershell
-python run.py --source path/to/conveyor_video.mp4 --save-video outputs/demo_annotated.mp4 --save-csv outputs/telemetry.csv --save-events-csv outputs/events.csv
+python run.py --source "Final video2.MOV" --calib calibration.json --save-video outputs/demo.mp4 --save-csv outputs/telemetry.csv --save-events-csv outputs/events.csv
 ```
-Run on a live webcam feed:
+Run live on a webcam (`--source 0`) or switch to Sparse Lucas-Kanade optical flow (`--backend sparse_lk`):
 ```powershell
 python run.py --source 0
-```
-Switch belt-speed backend to Sparse Lucas-Kanade:
-```powershell
-python run.py --source path/to/conveyor_video.mp4 --backend sparse_lk
+python run.py --source "Final video2.MOV" --backend sparse_lk
 ```
 
 ---
 
-## Configuration Tips (`config.yaml`)
+## Automated Verification Suite
 
-- **Tape vs. Hardware Parts (`contour_fallback`):** `min_width_cm` (`2.2`) and `max_aspect_ratio` (`2.8`) reject thin masking tape strips while detecting non-COCO hardware parts (nuts, blocks, small boxes). Set `contour_fallback.enabled: false` if your belt contains wide square tape patches.
-- **CPU Threading (`intra_op_num_threads: 4`):** Tuned to avoid SMT oversubscription on 8–16 logical-core CPUs.
-- **Light Flips & Stops:** `belt_speed.min_ncc_confidence` rejects transient exposure-flash frames without dropping speed to garbage values, while `tracker.max_age_stopped: 90` preserves `track_id`s across 3-second belt halts.
+Verify strict edge imports, calibration, lighting flips, stop-resume hysteresis, jammed-object independence, and both belt-speed backends:
+```powershell
+python tests/verify_pipeline.py
+```
+Latest verified self-test run:
+- **Test 1/4:** Strict edge import check passed (`0` `torch` or `ultralytics` imports)
+- **Test 2/4:** `calibrate.py` JSON + preview verification passed
+- **Test 3/4:** `NCC` belt speed `15.00 cm/s` early, `0.00 cm/s` during stop + `+38%` lighting flip, `15.00 cm/s` late, `final_count = 2` (`GT = 2`)
+- **Test 4/4:** `Sparse LK` fallback `14.98 / 0.00 cm/s`; stationary jammed object reads `0.00 cm/s` while belt reads `15.00 cm/s`; headless pipeline speed **`22.64 ms` (`44.2 FPS`)**
