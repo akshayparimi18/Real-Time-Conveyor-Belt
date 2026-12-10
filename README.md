@@ -1,5 +1,7 @@
 # Real-Time Conveyor Belt Counter & Speed Monitor
 
+**Created by Akshay** ([@akshayparimi18](https://github.com/akshayparimi18))
+
 > **CPU-first factory conveyor monitoring system** built with `ONNX Runtime`, `OpenCV`, and metric floor-tile homography. Processes off-angle `30 FPS` CCTV feeds in real time to output **total object count**, **per-object speed (`cm/s`)**, and **independent belt surface speed (`cm/s`)** — with **zero `torch` or `ultralytics` dependencies at runtime**.
 
 ---
@@ -155,3 +157,7 @@ Latest verified self-test run:
 - **Test 2/4:** `calibrate.py` JSON + preview verification passed
 - **Test 3/4:** `NCC` belt speed `15.00 cm/s` early, `0.00 cm/s` during stop + `+38%` lighting flip, `15.00 cm/s` late, `final_count = 2` (`GT = 2`)
 - **Test 4/4:** `Sparse LK` fallback `14.98 / 0.00 cm/s`; stationary jammed object reads `0.00 cm/s` while belt reads `15.00 cm/s`; headless pipeline speed **`22.64 ms` (`44.2 FPS`)**
+
+---
+
+*Created by Akshay*
